@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omen fire</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+#scr{flex:none;margin:0;font-weight:700;font-family:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;line-height:1;white-space:pre;user-select:none;color:#fff}
+#scr .a{color:#3a0402}#scr .b{color:#760805}#scr .c{color:#b00d07}#scr .d{color:#e0140b}#scr .e{color:#ff2414}#scr .f{color:#ff4a34}#scr .g{color:#ff8a78}#scr .h{color:#ffe2dc}
+</style>
+</head>
+<body>
+<pre id="scr" aria-label="Animated ASCII fire"></pre>
+<script>
+{
+// grid, flame base row, cycle length (s)
+const W=96,H=104,BASE=H-22,CX=W/2,CYCLE=14;         
+const heat=new Float32Array(W*H),next=new Float32Array(W*H);
+const pools=[".,`'",":;-~^","=+*!?ix","#%&$@WM"];
+const cls=['a','b','c','d','e','f','g','h'];
+let t=0,paused=false,embers=[],env=0;
+
+// smooth value noise for the flame's "cooling map" (makes tongues of flame)
+const P=new Float32Array(512);for(let i=0;i<512;i++)P[i]=Math.random();
+const hash=(x,y)=>P[(x*73+y*151)&511];
+function noise(x,y){const xi=Math.floor(x),yi=Math.floor(y),fx=x-xi,fy=y-yi,
+  u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy),
+  a=hash(xi,yi),b=hash(xi+1,yi),c=hash(xi,yi+1),d=hash(xi+1,yi+1);
+  return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v}
+
+// life of the fire over one cycle: spark -> grow -> burn -> die down -> spark 
+function envelope(s){
+  const p=(s%CYCLE)/CYCLE,sm=x=>x*x*(3-2*x),ramp=(a,b)=>sm(Math.min(1,Math.max(0,(p-a)/(b-a))));
+  return ramp(0.10,0.32)*(1-ramp(0.66,0.90));
+}
+
+function step(dt){
+  t+=dt;
+  const e=envelope(t);env=e;
+  // three tongues of flame: a tall centre one and two side ones, each swaying on its own 
+  const sp=2+12*e,tw=1.2+2.2*e,tongues=[[-sp,0.8,0],[0,1,1],[sp,0.8,2]];
+  const bump=(x,lift)=>{let m=0;for(const[o,w,i]of tongues){
+    const c=CX+o+Math.sin(t*(1.1+0.35*i)+i*2.1)*(0.6+2.2*lift)*e,d=(x-c)/tw;m=Math.max(m,w*Math.exp(-d*d))}return m};
+
+  // heat rises one row per step, spreading, drifting and cooling with turbulence 
+  const cool=0.034/(0.07+0.93*e),sway=Math.sin(t*1.7)*0.6+Math.sin(t*3.1)*0.3;
+  next.fill(0);
+  for(let y=0;y<BASE;y++){
+    const lift=(BASE-y)/BASE;
+    for(let x=1;x<W-1;x++){
+      const dx=Math.round((noise(x*0.15,y*0.12+t*2.2)-0.5)*2.2+sway*lift);
+      const xs=Math.min(W-2,Math.max(1,x+dx)),b=(y+1)*W+xs,b2=Math.min(BASE+1,y+2)*W+xs;
+      const avg=(heat[b-1]+heat[b]+heat[b+1]+heat[b2])*0.25;
+      const c=cool*(0.45+1.1*noise(x*0.22,y*0.18+t*3.4))*(1+Math.abs(x-CX)/(10+30*e)*0.6)*(2.1-1.55*bump(x,lift));
+      next[y*W+x]=Math.max(0,avg*(1-c)-0.014);
+    }
+  }
+
+  // heat source on a curved bed, so the fire's bottom is rounded like a bowl 
+  const flick=0.85+0.3*Math.random(),half=1.2+16*e,bowl=1+8*e,amp=(0.75+0.55*e)*flick;
+  for(let x=0;x<W;x++){
+    const dx=(x-CX)/half;
+    if(Math.abs(dx)>=1){for(let y=BASE-bowl-1;y<H;y++)if(y>=0)next[(y|0)*W+x]*=y>BASE-bowl*dx*dx?0:1;continue}
+    const by=Math.round(BASE-bowl*dx*dx),s=Math.sqrt(1-dx*dx)*amp*(0.75+0.45*bump(x,0))*(0.7+0.6*Math.random());
+    for(let y=by+2;y<H;y++)next[y*W+x]=0;
+    for(let r=0;r<2;r++){const o=(by+r)*W+x;next[o]=Math.max(next[o]*0.5,s*1.7)}
+  }
+  heat.set(next);
+
+  // crackle: while it's small, bright bits shoot out in all directions 
+  const crackle=(1-e)*(1-e);
+  for(let n=0;n<3;n++)if(Math.random()<(4+40*crackle)*dt){
+    const a=-Math.PI*(0.05+0.9*Math.random()),v=12+30*Math.random();
+    embers.push({x:CX+(Math.random()-0.5)*2*half*0.4,y:BASE-1,vx:Math.cos(a)*v*1.6,vy:Math.sin(a)*v,g:28,life:1,decay:1.8+Math.random()*2.5,spark:1});
+  }
+  // embers: sparks that pop off and float up 
+  const rate=0.25+3.2*e;
+  if(Math.random()<rate*dt*8){
+    const top=BASE-4-Math.random()*(6+40*e);
+    embers.push({x:CX+(Math.random()-0.5)*(2+22*e),y:top,vx:(Math.random()-0.5)*6,vy:-(10+Math.random()*16),life:1,decay:0.35+Math.random()*0.5});
+  }
+  for(const m of embers){m.x+=(m.vx+(m.spark?0:Math.sin(t*4+m.y*0.3)*3))*dt;m.y+=m.vy*dt;m.vy=m.vy*0.995+(m.g||0)*dt;m.life-=m.decay*dt}
+  embers=embers.filter(m=>m.life>0&&m.y>0&&m.y<H&&m.x>0&&m.x<W);
+}
+
+const scr=document.getElementById('scr');
+function fit(){scr.style.fontSize=Math.min(innerWidth/(W*0.602),innerHeight/H)+'px'}
+addEventListener('resize',fit);fit();
+
+function draw(){
+  const ch=new Array(W*H).fill(' '),k=new Int8Array(W*H).fill(-1);
+  for(let o=0;o<W*H;o++){
+    const h=heat[o];if(h<0.13)continue;
+    const lv=Math.min(7,Math.floor(h*5.2));                 
+    const p=pools[Math.min(3,Math.floor(h*3.2))];           
+    ch[o]=p[(Math.random()*p.length)|0];k[o]=lv;
+  }
+  for(const m of embers){
+    const o=(m.y|0)*W+(m.x|0);
+    if(m.spark){ch[o]=m.life>0.6?'*':m.life>0.3?"'":'.';k[o]=m.life>0.6?7:m.life>0.3?6:5;continue}
+    if(k[o]>=3)continue;
+    ch[o]=m.life>0.6?'*':m.life>0.3?'+':'.';k[o]=m.life>0.6?6:m.life>0.3?5:3;
+  }
+  // twinkling star of rays around the spark while the fire is small 
+  const tw=1-Math.min(1,env*3);
+  if(tw>0.05){
+    const cy=BASE-1,rays=[[1,0,'-'],[-1,0,'-'],[0,-1,'|'],[1,-1,'/'],[-1,-1,'\\'],[2,0,'-'],[-2,0,'-'],[0,-2,'|']];
+    for(const[dx,dy,c]of rays){
+      const len=Math.random()<tw*0.8?1+((Math.random()*3*tw)|0):0;
+      for(let l=1;l<=len;l++){const x=Math.round(CX+dx*l*(Math.abs(dx)>1?1:1.6)),y=cy+dy*l,o=y*W+x;
+        if(o>=0&&o<W*H&&k[o]<6){ch[o]=c;k[o]=l===1?7:6}}
+    }
+    const o=cy*W+Math.round(CX);ch[o]=Math.random()<0.5?'*':'@';k[o]=7;
+  }
+  let out='',cur=-1;
+  for(let o=0;o<W*H;o++){
+    if(o&&o%W===0)out+='\n';
+    const kk=ch[o]===' '?-1:k[o];
+    if(kk!==cur){if(cur>=0)out+='</span>';if(kk>=0)out+='<span class="'+cls[kk]+'">';cur=kk}
+    const c=ch[o];out+=c==='&'?'&amp;':c;
+  }
+  if(cur>=0)out+='</span>';
+  scr.innerHTML=out;
+}
+
+let last=0;
+function loop(ts){
+  if(!paused&&ts-last>=33){const dt=last?Math.min(0.1,(ts-last)/1000):0.033;last=ts;step(dt);draw()}
+  if(paused)last=0;
+  requestAnimationFrame(loop);
+}
+draw();requestAnimationFrame(loop);
+
+// keys: space = pause/play, R = restart from the spark, F = full screen 
+addEventListener('keydown',ev=>{
+  if(ev.code==='Space'){paused=!paused;ev.preventDefault()}
+  else if(ev.key==='r'||ev.key==='R'){t=0;heat.fill(0);embers=[];if(paused)draw()}
+  else if(ev.key==='f'||ev.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}
+});
+}
+</script>
+</body>
+</html>
